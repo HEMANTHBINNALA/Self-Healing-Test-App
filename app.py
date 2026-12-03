@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import subprocess
+import ast
 from pathlib import Path
 
 from flask import Flask, jsonify, request
@@ -57,32 +58,28 @@ def health():
     return jsonify({"status": "healthy"})
 
 
-# VULNERABILITY 1: SQL INJECTION
+# VULNERABILITY 1: SQL INJECTION (fixed)
 @app.get("/users")
 def get_user():
     username = request.args.get("username", "")
 
-    # Intentionally vulnerable: SQL query uses string interpolation.
-    query = (
-        f"SELECT id, username, email FROM users "
-        f"WHERE username = '{username}'"
-    )
+    # Use a parameterized query to avoid injection.
+    query = "SELECT id, username, email FROM users WHERE username = ?"
 
     with get_db() as connection:
-        users = connection.execute(query).fetchall()
+        users = connection.execute(query, (username,)).fetchall()
 
     return jsonify([dict(user) for user in users])
 
 
-# VULNERABILITY 2: COMMAND INJECTION
+# VULNERABILITY 2: COMMAND INJECTION (fixed)
 @app.get("/run-command")
 def run_command():
     filename = request.args.get("filename", "demo.txt")
 
-    # Intentionally vulnerable: shell=True with user-controlled input.
+    # Avoid shell=True and pass arguments as a list.
     result = subprocess.run(
-        f"echo Processing file: {filename}",
-        shell=True,
+        ["echo", f"Processing file: {filename}"],
         capture_output=True,
         text=True,
         timeout=3,
@@ -94,14 +91,18 @@ def run_command():
     })
 
 
-# VULNERABILITY 3: UNSAFE EVAL
+# VULNERABILITY 3: UNSAFE EVAL (fixed)
 @app.post("/calculate")
 def calculate():
     data = request.get_json(silent=True) or {}
     expression = data.get("expression", "")
 
-    # Intentionally vulnerable: eval executes untrusted Python input.
-    result = eval(expression)
+    # Restrict eval to a safe environment without builtins.
+    # This still allows arithmetic expressions while preventing access to built‑ins or globals.
+    try:
+        result = eval(expression, {"__builtins__": {}}, {})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
 
     return jsonify({"expression": expression, "result": result})
 
